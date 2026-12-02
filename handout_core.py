@@ -136,7 +136,8 @@ LABELS = {
         "pass": "MET", "retake": "NOT MET YET", "attempt": "Attempt", "yes": "YES", "no": "NO",
         "ticket_done": "Ticket Reassessment Completed",
         "key": "Answer Key", "problem": "Problem", "answer": "Answer", "sec": "Sec.",
-        "bank": "Word bank",
+        "bank": "Word bank", "frame": "Sentence frame",
+        "frame_dir": "Write a full paragraph that solves the problem. Use the sentence frame and the word bank, and show your work.",
     },
     "es": {
         "preparation": "Preparación", "quest1": "Quest 1", "quest2": "Quest versión 2",
@@ -151,7 +152,8 @@ LABELS = {
         "pass": "LOGRADO", "retake": "AÚN NO LOGRADO", "attempt": "Intento", "yes": "SÍ", "no": "NO",
         "ticket_done": "Ticket completado",
         "key": "Clave de respuestas", "problem": "Problema", "answer": "Respuesta", "sec": "Secc.",
-        "bank": "Banco de palabras",
+        "bank": "Banco de palabras", "frame": "Estructura de oraciones",
+        "frame_dir": "Escribe un párrafo completo que resuelva el problema. Usa la estructura de oraciones y el banco de palabras, y muestra tu trabajo.",
     },
 }
 
@@ -260,7 +262,7 @@ def plan_problems(std, counts, rng=random, graph_k=None, course=None):
 
 
 QUICK_FORMATS = ["mc", "blank", "match"]
-QUICK_NAMES = {"mc": "multiple choice", "blank": "fill in the blank with a word bank", "match": "matching"}
+QUICK_NAMES = {"mc": "multiple choice", "blank": "sentence frame and word bank (written paragraph)", "match": "matching"}
 QUICK_SHARE = 1 / 3          # about a third of the problems are quick-answer
 
 
@@ -646,10 +648,14 @@ QUICK_GUIDE = {
            "Put numerical choices in increasing order. Never use \"all of the above\" or \"none of the above\", "
            "and do not make the correct choice the longest. In <answer> give the letter and the choice, for example C. "
            "Explain in <solution> why each wrong choice is wrong."),
-    "blank": ("FILL IN THE BLANK WITH A WORD BANK: a short statement with 2 to 4 blanks written exactly as "
-              "[[blank]] (never underscores). Give the word bank as <word> tags, one per blank plus 1 or 2 "
-              "extra words, in an order that does not follow the blanks. Each word can be used once, and the "
-              "words may be short phrases or inline math. In <answer> list the words in blank order."),
+    "blank": ("SENTENCE FRAME AND WORD BANK: the statement is a complete problem to solve (no blanks, no "
+              "underscores, no [[blank]] markers; the instruction to write a paragraph is added automatically, "
+              "so do not write it). Give 2 to 4 <frame> sentence starters in the order a solution unfolds; each "
+              "starter stops at the point where the student's own words or math continue (for example "
+              "\"With this substitution, du equals\"), with no blank, line, or ellipsis. Give a word bank of "
+              "<word> tags (words, short phrases, or inline math) with the terms and results the paragraph needs "
+              "plus 1 or 2 extra that do not belong; the student must still do the calculation to decide which "
+              "to use. In <answer> write the model paragraph, with the frame completed and the final result."),
     "match": ("MATCHING: 3 to 5 <left> items and one more <right> option than there are left items, in "
               "shuffled order (the options are lettered A, B, C... and the items numbered automatically). "
               "Keep every item short, with inline math only. Say what is being matched in the statement. "
@@ -669,11 +675,13 @@ QUICK_BLOCKS = {
 </problem>""",
     "blank": """<problem id="N">
 <title></title>
-<statement>sentence(s) with [[blank]] markers</statement>
-<word>word or phrase</word>
-<word>word or phrase</word>
-<answer>words in blank order</answer>
-<solution>explanation</solution>
+<statement>the problem to solve</statement>
+<frame>first sentence starter</frame>
+<frame>second sentence starter</frame>
+<word>word, phrase, or expression</word>
+<word>word, phrase, or expression</word>
+<answer>model paragraph</answer>
+<solution>worked solution</solution>
 </problem>""",
     "match": """<problem id="N">
 <title></title>
@@ -864,11 +872,12 @@ def quick_issues(p):
         if not re.match(r"\s*\(?[A-Ha-h]\b", p.get("answer", "")):
             out.append("multiple-choice answer should start with the letter of the correct choice")
     elif q == "blank":
-        nb = p["statement"].count("[[blank]]")
-        if nb < 1:
-            out.append("fill-in-the-blank needs [[blank]] markers in the statement")
-        if len(p.get("bank", [])) < nb + 1:
-            out.append("word bank needs at least one more word than there are blanks")
+        if len(p.get("frame", [])) < 2:
+            out.append("sentence frame needs at least 2 sentence starters")
+        if len(p.get("bank", [])) < 3:
+            out.append("word bank needs at least 3 entries")
+        if "[[blank]]" in p["statement"] or any("[[blank]]" in f for f in p.get("frame", [])):
+            out.append("remove [[blank]] markers: students write a paragraph, not fill in blanks")
     elif q == "match":
         if len(p.get("left", [])) < 2:
             out.append("matching needs at least 2 items")
@@ -902,7 +911,7 @@ def parse_problems(text, slots):
             p["warnings"] += w
         if p.get("quick"):
             p["parts"] = []
-            for field, tag in (("choices", "choice"), ("bank", "word"), ("left", "left"), ("right", "right")):
+            for field, tag in (("choices", "choice"), ("frame", "frame"), ("bank", "word"), ("left", "left"), ("right", "right")):
                 items = []
                 for raw in re.findall(rf"<{tag}>(.*?)</{tag}>", body, re.S):
                     cleaned, w = clean_latex(raw.strip())
@@ -918,7 +927,7 @@ def parse_problems(text, slots):
 
 def block_text(p, pid=None):
     parts = "".join(f"<part>{x}</part>\n" for x in p.get("parts", []))
-    for field, tag in (("choices", "choice"), ("bank", "word"), ("left", "left"), ("right", "right")):
+    for field, tag in (("choices", "choice"), ("frame", "frame"), ("bank", "word"), ("left", "left"), ("right", "right")):
         parts += "".join(f"<{tag}>{x}</{tag}>\n" for x in p.get(field, []))
     return (f'<problem id="{pid or p["id"]}">\n<title>{p.get("title", "")}</title>\n'
             f'<statement>{p["statement"]}</statement>\n{parts}<answer>{p.get("answer", "")}</answer>\n'
@@ -1036,7 +1045,7 @@ For EVERY problem, check:
 6. Common sense: estimate the everyday ballpark of every money amount and quantity yourself and compare. A value far outside what a person would expect (for example, thousands of dollars of marginal revenue for one concert ticket) is a confirmed_error, even if the algebra is right.
 7. Culturally relevant and affirming (Hartnell College Equity-Minded Rubric): the context connects to community college students' lives and is framed with assets and agency; people and names are not stereotyped or homogeneous; no deficit framing, stereotype-threat language, shaming of mistakes, or upsetting or wealth-assuming topics. Report violations as confirmed_error, saying what to change.
 8. Interpretation: the result is believable enough that a student can trust their own computation (value, sign, units, and every distractor, word, or option are realistic in the context). If the problem asks for the units or meaning of a derivative or other rate, the statement has one bold \\textbf{{...}} sentence naming the input and output quantities with their units; report a missing or wrong one as confirmed_error.
-9. Quick-answer problems: exactly one choice is correct (multiple choice), every blank has exactly one word that fits and no extra word also fits (word bank), and every item has exactly one correct option (matching). The answer matches the key. Distractors are plausible but definitely wrong. Students must work to decide; it cannot be answered by guessing or recall alone.
+9. Quick-answer problems: exactly one choice is correct (multiple choice), each word-bank entry the paragraph needs is correct, the extra entries clearly do not belong, and the model paragraph solves the problem using the frame (sentence frame and word bank), and every item has exactly one correct option (matching). The answer matches the key. Distractors are plausible but definitely wrong. Students must work to decide; it cannot be answered by guessing or recall alone.
 
 Put all of your recomputations in ONE calculator call (one expression per line); make a second call only to confirm a suspected error. Before you call something an error, verify it with the calculator. A proposed root must be checked by substitution, and signs tested on both sides. A task can legitimately have several sign intervals. If your check shows the work is correct, report verified_correct, not an error.
 
@@ -1072,7 +1081,7 @@ Rewrite each problem below so every confirmed error is fixed:
 - Update any wording that depends on a changed result (a sign, a zero, a maximum).
 - If an application model is unrealistic, replace the whole application, including all of its parts, graphs, and answers. Never keep an unrealistic model only because its algebra works.
 - Keep the same type and subskill. Keep everything that was already correct.
-- Keep a quick-answer problem in its same format (multiple choice, word bank, or matching) with the same tags; fix choices, words, items, and the key together.
+- Keep a quick-answer problem in its same format (multiple choice, sentence frame and word bank, or matching) with the same tags; fix choices, words, items, and the key together.
 - Use the calculator to check every number.
 {"Write in Spanish." if lang == "es" else "Write in English."}
 
@@ -1489,8 +1498,12 @@ def _quick_tex(p, L):
         return r"\par\smallskip" + "\n" + rf"\begin{{{env}}}" + "\n" + rows + "\n" + rf"\end{{{env}}}"
     if q == "blank" and p.get("bank"):
         words = r" \qquad ".join(p["bank"])
-        return (r"\par\smallskip\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{"
-                rf"\textbf{{{L['bank']}:}} \quad {words}}}}}")
+        frame = r"\par\smallskip ".join(p.get("frame", []))
+        box = r"\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{"
+        out = rf"\par\smallskip\noindent {L['frame_dir']}"
+        if frame:
+            out += rf"\par\smallskip\noindent{box}\textbf{{{L['frame']}:}}\par\smallskip {frame}}}}}"
+        return out + rf"\par\smallskip\noindent{box}\textbf{{{L['bank']}:}} \quad {words}}}}}"
     if q == "match" and p.get("left"):
         left, right = p["left"], p.get("right", [])
         rows = []
@@ -1510,13 +1523,11 @@ def _question(p, q_space, part_space, tag="", L=None):
     label = ""  # no bracketed label: the direction is part of the statement
     tagtex = rf"\typetag{{{tag}}}" if tag else ""
     statement = p["statement"]
-    if p.get("quick") == "blank":
-        statement = statement.replace("[[blank]]", r"\underline{\hspace{0.9in}}")
     out = [r"\par\begin{samepage}", rf"\question {tagtex}{label}{statement}"]
     if p.get("quick"):
         out.append(_quick_tex(p, L or LABELS["en"]))
         if q_space > 0:
-            out.append(rf"\par\vspace*{{{_space(0.6 * q_space)}}}")
+            out.append(rf"\par\vspace*{{{_space((1.6 if p['quick'] == 'blank' else 0.6) * q_space)}}}")
     elif p.get("parts"):
         out.append(r"\begin{parts}")
         for part in p["parts"]:

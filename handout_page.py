@@ -29,7 +29,8 @@ def _quick_md(p):
     if q == "mc":
         return "\n".join(f"**({chr(65 + i)})** " + _preview_md(c) + "  " for i, c in enumerate(p.get("choices", [])))
     if q == "blank":
-        return "**Word bank:** " + " · ".join(_preview_md(w) for w in p.get("bank", []))
+        frame = "\n".join("- " + _preview_md(f) for f in p.get("frame", []))
+        return ("**Sentence frame:**\n" + frame + "\n\n" if frame else "") + "**Word bank:** " + " · ".join(_preview_md(w) for w in p.get("bank", []))
     if q == "match":
         left = "\n".join(f"{i + 1}. " + _preview_md(x) + "  " for i, x in enumerate(p.get("left", [])))
         right = "\n".join(f"**({chr(65 + i)})** " + _preview_md(x) + "  " for i, x in enumerate(p.get("right", [])))
@@ -451,7 +452,7 @@ def _render_entry(client, e, catalog_for, first):
                 with st.expander(head + warn):
                     st.caption(f"Subskill {p['subskill_code']}: {p['subskill']}"
                                + (f" · context: {p['context']}" if p.get("context") else ""))
-                    st.markdown(_preview_md(p["statement"].replace("[[blank]]", "\\_\\_\\_\\_\\_\\_")))
+                    st.markdown(_preview_md(p["statement"]))
                     if p.get("quick"):
                         st.markdown(_quick_md(p))
                     for letter, part in zip("abcd", p.get("parts", [])):

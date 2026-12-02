@@ -39,7 +39,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
 APP_DIR = pathlib.Path(__file__).resolve().parent
-MODEL = "claude-sonnet-4-5"          # same model the tutor uses
+MODEL = "claude-sonnet-5-5"          # same model the tutor uses
 MAX_TOKENS = 16000
 MAX_CALC_ROUNDS = 3                  # calculator turns per Claude call (checks are batched)
 MAX_REVIEW_ROUNDS = 2                # review -> repair cycles per handout
@@ -63,10 +63,21 @@ COURSES = {
                        "technology or a table to find.")},
 }
 # Course-specific scope reminders (on top of the general "this standard only" rule)
-GEOMETRY_NOTE = ("Find areas and integrals with known geometric shapes: rectangles, triangles, trapezoids, circles, "
-                 "semicircles, and quarter circles, on graphs and for formulas such as linear functions and "
-                 "sqrt(r^2 - x^2). Count regions below the x-axis as negative. Do not require antiderivatives or "
-                 "the Fundamental Theorem to evaluate an integral.")
+GEOMETRY_NOTE = ("GEOMETRY ONLY. Find areas and integrals with known geometric shapes: rectangles, triangles, "
+                 "trapezoids, circles, semicircles, and quarter circles, on graphs and for formulas such as linear "
+                 "functions and sqrt(r^2 - x^2). Count regions below the x-axis as negative. Use ONLY functions "
+                 "whose graphs are line segments or circular arcs, or tables of realistic data. Never use "
+                 "logarithmic, exponential, trigonometric, or other curves, and ignore the function-mix rule. "
+                 "No problem or solution may use an antiderivative, the Fundamental Theorem, integration by parts, "
+                 "or any integration technique (those come in S-21 and later). If a problem needs one, "
+                 "replace the whole problem with a geometric one.")
+GEOMETRY = {"calc1": {"S-19", "S-20"}}
+GEOMETRY_FAMILIES = ["linear", "piecewise linear (straight segments)", "semicircle or quarter circle",
+                     "piecewise linear with a semicircle"]
+
+
+def is_geometry(course, std):
+    return bool(course) and std.get("code") in GEOMETRY.get(course, ())
 SCOPE_NOTES = {
     "calc1": {**{n: "Do not require the chain rule (taught in S-11)." for n in range(1, 11)},
               19: GEOMETRY_NOTE, 20: GEOMETRY_NOTE},
@@ -148,13 +159,10 @@ INSTRUCTIONS = {
     (lang, k): text
     for k in ("quest", "preparation", "ticket")
     for lang, text in (
-        ("en", "Show all your work and steps, and box your final answers. Show your work on the "
-               "quick-answer questions (multiple choice, word bank, matching) too, wherever it applies, "
-               "then circle your choice or write your answer."),
-        ("es", "Muestra todo tu trabajo y tus pasos, y encierra tus respuestas finales en un recuadro. "
-               "Muestra también tu trabajo en las preguntas de respuesta rápida (opción múltiple, banco "
-               "de palabras, relacionar) cuando corresponda, y luego encierra en un círculo tu opción o "
-               "escribe tu respuesta."),
+        ("en", "This is your chance to show me what you know. Show all your work so I can follow your "
+               "thinking, and be ready to explain any step out loud."),
+        ("es", "Esta es tu oportunidad de mostrarme lo que sabes. Escribe todo tu trabajo para que pueda "
+               "seguir tu razonamiento, y prepárate para explicar cualquier paso en voz alta."),
     )
 }
 
@@ -237,7 +245,7 @@ def plan_problems(std, counts, rng=random, graph_k=None, course=None):
         s["id"] = k
     fams = []
     while len(fams) < len(slots):  # every family used before any repeats
-        batch = FUNCTION_FAMILIES[:]
+        batch = (GEOMETRY_FAMILIES if is_geometry(course, std) else FUNCTION_FAMILIES)[:]
         rng.shuffle(batch)
         fams += batch
     for s, f in zip(slots, fams):
@@ -247,6 +255,7 @@ def plan_problems(std, counts, rng=random, graph_k=None, course=None):
         assign_graph(slots, rng, k=math.ceil(len(slots) * ACCUMULATION_SHARE), modes_list=ACCUMULATION_MODES)
     else:
         assign_graph(slots, rng, k=graph_k)
+    assign_simple(slots, rng)
     return slots
 
 
@@ -283,7 +292,36 @@ def assign_quick(slots, rng=random, share=QUICK_SHARE):
     return slots
 
 
-GRAPH_SHARE = (0.20, 0.40)    # 20-40% of the problems revolve around a graph
+SIMPLE_SHARE = 0.5           # about half of the skill problems that are not quick-answer or graph are short routine lists
+
+
+def assign_simple(slots, rng=random, share=SIMPLE_SHARE):
+    """Mark about `share` of the plain skill slots (not quick-answer, not graph) as short routine
+    problems: a one-line instruction with two or three one-step parts, as on the MAT 3A sample final."""
+    cand = [sl for sl in slots if sl["type"] == "skill" and not sl.get("quick") and not sl.get("graph")]
+    rng.shuffle(cand)
+    for sl in cand[:int(len(cand) * share + 0.5)]:
+        sl["simple"] = True
+    return slots
+
+
+SIMPLE_GUIDE = (
+    "Simple skill slots (marked SIMPLE). Short routine practice, like a quick-check item on a final exam. "
+    "Write a one-line instruction (for example \"Differentiate.\", \"Evaluate each limit.\", \"Find each "
+    "antiderivative.\") followed by 2 or 3 short <part> items, each a bare expression or one-step task on the "
+    "slot's subskill, with no story and no context. The parts differ in form (for example a sum, a product, "
+    "a composition) so no two parts repeat the same step. Use the standard block, with the instruction in "
+    "<statement>, and give each part's answer and a brief worked solution.")
+
+
+GRAPH_SHARE = (0.0, 0.30)     # at most 30% of the problems revolve around a graph, and only where one is realistic
+GRAPH_WORDS = re.compile(r"graph|table|tangent|secant|slope|sketch|concav|inflection|increas|decreas|"
+                         r"monoton|extrem|riemann|net area|rate of change|tabular|data|continu|discontinu|limit", re.I)
+
+
+def graph_eligible(sl):
+    """A slot may get a graph or table only when its subskill is about reading, sketching, or using one."""
+    return bool(GRAPH_WORDS.search(sl.get("subskill", "")))
 GRAPH_MODES = ["build", "read", "interpret", "use", "table", "accumulate"]
 # Accumulation standards (Calculus 1): about half the problems use a graph or table, and most of those ask
 # the student to estimate an area or the value of an antiderivative from it; the rest use function notation.
@@ -327,13 +365,13 @@ def assign_graph(slots, rng=random, share=GRAPH_SHARE, k=None, modes_list=None):
         return slots
     if k is None:
         lo, hi = math.ceil(n * share[0] - 1e-9), int(n * share[1] + 1e-9)
-        k = rng.randint(lo, hi) if lo <= hi else 1
-        k = max(1, k)
-    k = min(k, n)
+        k = rng.randint(lo, hi) if lo <= hi else 0
+    pool = slots if modes_list else [sl for sl in slots if graph_eligible(sl)]   # accumulation keeps its own rule
+    k = min(k, len(pool))
     if k <= 0:
         return slots
     by_type = {}
-    for sl in sorted(slots, key=lambda s: bool(s.get("quick"))):   # non-quick first
+    for sl in sorted(pool, key=lambda s: bool(s.get("quick"))):   # non-quick first
         by_type.setdefault(sl["type"], []).append(sl)
     for lst in by_type.values():
         lst.sort(key=lambda s: (bool(s.get("quick")), rng.random()))
@@ -504,15 +542,21 @@ def call_claude(client, prompt, max_tokens=MAX_TOKENS, calculator=True):
 # ------------------------------------------------------------------
 # Prompts
 # ------------------------------------------------------------------
+SAME_PROBLEMS = ("Every handout type (Preparation, Quest, Reassessment Ticket, Summative) uses the same kinds of "
+                 "problems: the same formats, wording style, difficulty, and mix of short routine items, "
+                 "multi-part problems, graph/table problems, and applications, so that practice feels like the "
+                 "real assessment. Only the functions, numbers, and contexts change between handouts. ")
+
 HANDOUT_PURPOSE = {
-    "preparation": ("a PREPARATION: a readiness check students complete before the Quest. "
+    "preparation": ("a PREPARATION: practice students complete before the Quest. " + SAME_PROBLEMS +
                     "Students receive the answer key, so every solution must be complete, step by "
                     "step, and written to teach."),
-    "quest": ("a QUEST: an in-class assessment of the standard. Problems must be fair, "
-              "unambiguous, and at the level of a typical exam question, with no trick questions. "
-              "No key is printed; solutions are kept only for checking."),
+    "quest": ("a QUEST: an in-class assessment of the standard. " + SAME_PROBLEMS +
+              "Problems must be fair, unambiguous, and at the level of a typical exam question, with no "
+              "trick questions. No key is printed; solutions are kept only for checking."),
     "ticket": ("a REASSESSMENT TICKET: work students complete and bring on the day they "
-               "reassess. Same difficulty as a Quest, with fresh functions, numbers, and contexts."),
+               "reassess. " + SAME_PROBLEMS + "Same difficulty as a Quest, with fresh functions, "
+               "numbers, and contexts."),
 }
 
 TYPE_GUIDE = {
@@ -536,8 +580,9 @@ QUALITY_RULES = r"""QUESTION CONSTRUCTION
 - Do not repeat rules, formulas, definitions, or interpretation requests across parts.
 - If students must state a rule or formula, do not give it away in the question.
 - Do not supply unnecessary precomputed values when a function is given; ask students to evaluate and interpret instead.
-- Be concise. Word problems state only what is needed to solve them: one or two short sentences of context, then the givens. No backstory, filler, or repeated information.
-- Function mix: unless the subskill or standard requires a particular kind of function, use the assigned function family (polynomial, exponential, trigonometric, or logarithmic) for the slot. If the family does not fit the subskill, use the nearest family the standard and earlier standards allow. Use these families in both pure-math problems and applications. Keep applications realistic for the family chosen.
+- Be concise. Keep every problem as short as it can be while staying clear: one short sentence of context at most (none for routine skill items), then the givens and the task. No backstory, scene-setting, filler, or repeated information.
+- Build the direction into the statement. Begin with a plain imperative that says what to do (Differentiate. Evaluate each limit. Find the average velocity on [1, 9]. Sketch...), and fold any needed information (units, rounding, method, form of the answer) into that sentence. Do not add bracketed or parenthetical labels, topic tags, or hints such as "(chain rule)", "(Skill)", or "[Derivative at a point]", and do not restate what the problem tests.
+- Function mix: unless the scope note below limits the functions, or the subskill or standard requires a particular kind of function, use the assigned function family (polynomial, exponential, trigonometric, or logarithmic) for the slot. If the family does not fit the subskill, use the nearest family the standard and earlier standards allow. Use these families in both pure-math problems and applications. Keep applications realistic for the family chosen.
 - Keep complete equations together. Display long equations instead of splitting an equality or fraction across text lines.
 
 CULTURALLY RELEVANT AND AFFIRMING (very important; follows Hartnell College's Equity-Minded Rubric)
@@ -571,7 +616,7 @@ ROUNDING AND UNITS
 - Respect exact-answer requests and any precision a problem specifies.
 - Do not attach physical units to a dimensionless answer.
 
-GRAPHS (required for slots marked GRAPH; otherwise only when the standard calls for one: average velocity from a position graph, tangent lines on the same grid as the function, increasing/decreasing, concavity, extrema, slope fields, phase lines or planes)
+GRAPHS (use one only when a student would realistically use a graph or table for this task; never add one to make a problem look richer. A slot marked GRAPH is a suggestion, not a requirement. Otherwise only when the standard calls for one: average velocity from a position graph, tangent lines on the same grid as the function, increasing/decreasing, concavity, extrema, slope fields, phase lines or planes)
 - Draw the actual figure with readable scales, axis labels with units, the relevant domain endpoints, and open or closed points where needed.
 - Never pre-draw what the student is asked to construct (for example, the requested tangent line).
 - Use enough plotted points and grid bounds that include all of the curve; never cut off curve data or endpoints.
@@ -613,7 +658,7 @@ QUICK_GUIDE = {
 
 QUICK_BLOCKS = {
     "mc": """<problem id="N">
-<title>short label (2 to 6 words)</title>
+<title></title>
 <statement>question stem</statement>
 <choice>first choice</choice>
 <choice>second choice</choice>
@@ -623,7 +668,7 @@ QUICK_BLOCKS = {
 <solution>worked solution that reaches the answer and says why each other choice is wrong</solution>
 </problem>""",
     "blank": """<problem id="N">
-<title>short label (2 to 6 words)</title>
+<title></title>
 <statement>sentence(s) with [[blank]] markers</statement>
 <word>word or phrase</word>
 <word>word or phrase</word>
@@ -631,7 +676,7 @@ QUICK_BLOCKS = {
 <solution>explanation</solution>
 </problem>""",
     "match": """<problem id="N">
-<title>short label (2 to 6 words)</title>
+<title></title>
 <statement>what to match with what</statement>
 <left>item</left>
 <left>item</left>
@@ -646,7 +691,7 @@ QUICK_BLOCKS = {
 }
 
 BLOCK_FORMAT = """<problem id="1">
-<title>short italic label naming the subskill (2 to 6 words, no math); leave it empty when the statement is already self-explanatory</title>
+<title></title>
 <statement>problem stem in LaTeX</statement>
 <part>first task</part>
 <part>second task</part>
@@ -695,6 +740,8 @@ def build_prompt(course, std, catalog, slots, lang, version, avoid=None, others=
             line += f"; format: QUICK-ANSWER {QUICK_NAMES[s['quick']]}"
         if s.get("graph"):
             line += f"; GRAPH: {s['graph'].upper()}"
+        if s.get("simple"):
+            line += "; format: SIMPLE (short routine parts)"
         if s.get("note"):
             line += f"; the instructor asks for: {s['note']}"
         lines.append(line)
@@ -709,14 +756,15 @@ def build_prompt(course, std, catalog, slots, lang, version, avoid=None, others=
                       + "\n".join("- " + QUICK_GUIDE[f] for f in quick_used)
                       + "\n\nBlock formats for quick-answer problems:\n"
                       + "\n\n".join(QUICK_BLOCKS[f] for f in quick_used) + "\n")
+    simple_text = ("\n" + SIMPLE_GUIDE + "\n") if any(sl.get("simple") for sl in slots) else ""
     graph_text = ""
     graph_used = [m for m in GRAPH_MODES if any(s.get("graph") == m for s in slots)]
     if graph_used:
         graph_text = ("\nGraph/table slots (marked GRAPH). The problem must revolve around the graph or table named "
                       "by its mode (graphs in pgfplots, with readable scales and axis labels with units; tables in tabular), "
                       "but ONLY when that is realistic for the subskill: the graph or table must be something a "
-                      "student would genuinely use for this skill, with plausible data. If it would be "
-                      "contrived or forced, write a regular problem for that slot with no graph or table. It still tests the slot's type "
+                      "student would genuinely use for this skill, with plausible data. If there is any doubt, or it would be "
+                      "contrived or forced, write a regular problem with no graph or table for that slot. It still tests the slot's type "
                       "and subskill, and it can combine with the slot's other format settings.\n"
                       + "\n".join("- " + GRAPH_GUIDE[m] for m in graph_used) + "\n")
     if is_accumulation(course, std):
@@ -725,7 +773,10 @@ def build_prompt(course, std, catalog, slots, lang, version, avoid=None, others=
                        "formula). Mix both kinds across the handout.\n")
     avoid_text = (f"\nWrite a different problem from this earlier version (new function, numbers, and "
                   f"context):\n{avoid}\n" if avoid else "")
-    if new_function_type and avoid:
+    if new_function_type and avoid and is_geometry(course, std):
+        avoid_text += ("Assess the same skill with a DIFFERENT graph, shapes, and numbers; stay within the "
+                       "geometry-only rule above.\n")
+    elif new_function_type and avoid:
         avoid_text += ("Assess the same skill with a DIFFERENT TYPE of function than the earlier version "
                        "(for example polynomial -> rational, exponential, trigonometric, radical, or "
                        "logarithmic, whichever types this standard and the earlier standards allow).\n")
@@ -743,7 +794,7 @@ def build_prompt(course, std, catalog, slots, lang, version, avoid=None, others=
 
 Question types:
 {chr(10).join('- ' + TYPE_GUIDE[t] for t in types_used)}
-{quick_text}{graph_text}
+{quick_text}{simple_text}{graph_text}
 Write exactly {len(slots)} problem(s), one per slot, in this order. Each problem must assess its assigned subskill and be of its assigned type. Vary functions, numbers, and contexts so no two problems feel alike.
 {chr(10).join(lines)}
 {avoid_text}
@@ -954,6 +1005,8 @@ def _slot(p, pid=1):
         s["context"] = p["context"]
     if p.get("quick"):
         s["quick"] = p["quick"]
+    if p.get("simple"):
+        s["simple"] = True
     s["id"] = pid
     return s
 
@@ -1170,10 +1223,10 @@ def duplicate_problem(client, course, std, catalog, problem, lang, version, new_
     return p
 
 
-def _new_slot(std, qtype, subskill_index=None):
+def _new_slot(std, qtype, subskill_index=None, course=None):
     i = subskill_index if subskill_index is not None else random.randrange(len(std["subskills"]))
     slot = {"type": qtype, "subskill_code": f"{std['code']}.{i + 1}", "subskill": std["subskills"][i], "id": 1,
-            "function": random.choice(FUNCTION_FAMILIES)}
+            "function": random.choice(GEOMETRY_FAMILIES if is_geometry(course, std) else FUNCTION_FAMILIES)}
     if qtype == "interpretation":
         slot["context"] = random.choice(CONTEXT_FAMILIES)
     if random.random() < 0.3:   # about 30% use a graph or table, as in new handouts
@@ -1185,7 +1238,7 @@ def add_problem(client, course, std, catalog, existing, qtype, lang, version, ne
                 subskill_index=None, note=""):
     """Claude writes one more problem of the chosen type (and subskill, if given), following an
     optional note from the instructor, unlike the problems already on the handout."""
-    slot = _new_slot(std, qtype, subskill_index)
+    slot = _new_slot(std, qtype, subskill_index, course)
     if note.strip():
         slot["note"] = note.strip()[:500]
     p = _write_one(client, course, std, catalog, slot, lang, version, None,
@@ -1454,7 +1507,7 @@ def _quick_tex(p, L):
 
 
 def _question(p, q_space, part_space, tag="", L=None):
-    label = rf"\textit{{[{esc(p['title'])}]}}\hspace{{0.12in}}" if p.get("title") else ""
+    label = ""  # no bracketed label: the direction is part of the statement
     tagtex = rf"\typetag{{{tag}}}" if tag else ""
     statement = p["statement"]
     if p.get("quick") == "blank":
@@ -1552,7 +1605,7 @@ def build_tex(h, space_scale=1.0, include_key=True):
         body.append(rf"\begin{{center}}{{\Large\bfseries {esc(L['key'])}}}\end{{center}}")
         for p in sorted(h["problems"], key=lambda q: q.get("num", 0)):
             body.append(r"\needspace{6\baselineskip}")
-            lab = rf" \textit{{[{esc(p['title'])}]}}" if p.get("title") else ""
+            lab = ""
             body.append(rf"\noindent\textbf{{{L['problem']} {p['num']}.}} \typetag{{{L['tag_' + p['type']]}}}{lab}"
                         rf"\hfill{{\small {esc(p['subskill_code'])}}}\par\vspace{{2pt}}")
             body.append(p.get("solution", "") + "\n\\par\\vspace{3pt}")

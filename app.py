@@ -65,9 +65,9 @@ client = anthropic.Anthropic(api_key=st.secrets["ANTHROPIC_KEY"])
 
 # ── Model routing ─────────────────────────────────────────────────────────────
 # Use Haiku for fast, cheap classification tasks
-HAIKU_MODEL  = "claude-haiku-4-5-20251001"
+HAIKU_MODEL  = "claude-haiku-5-5"
 # Use Sonnet for quiz generation, grading, and tutoring responses
-SONNET_MODEL = "claude-sonnet-4-5"
+SONNET_MODEL = "claude-sonnet-5-5"
 
 # ── Weekly usage constants ────────────────────────────────────────────────────
 # Maximum hours a student can use the tutor per week
